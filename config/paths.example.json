@@ -1,0 +1,29 @@
+{
+  "_comment": "复制成 paths.json 后按自己的机器改。脚本优先级：环境变量 > config/paths.json > 默认值。",
+
+  "node": "C:\\Program Files\\nodejs\\node.exe",
+  "python": "python.exe",
+
+  "dsh_home": "%USERPROFILE%\\.dsh",
+  "dsh_backup_dir": "%USERPROFILE%\\dsh-backup",
+
+  "bridge_dir": "",
+  "bridge_entry": "src\\bridge.js",
+
+  "onebot_upstream_dir": "",
+  "onebot_autoload": "",
+
+  "tts_script": "",
+  "tts_python": "%USERPROFILE%\\python\\python.exe",
+
+  "watch_log": "",
+
+  "ports": {
+    "tts": 9988,
+    "onebot_http": 3000,
+    "onebot_ws": 3001,
+    "bridge_console": 3100
+  },
+
+  "watch_interval_seconds": 120
+}

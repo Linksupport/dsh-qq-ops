@@ -1,0 +1,12 @@
+{
+  "_comment": "复制成 clash.json 后按自己的机器改。node-delay.mjs 优先级：命令行参数 > 环境变量 > config/clash.json。secret 不要提交真实值。",
+
+  "api": "http://127.0.0.1:9090",
+  "secret": "",
+
+  "_test_url_comment": "测速用的目标地址。用 generate_204 最省流量。",
+  "test_url": "http://www.gstatic.com/generate_204",
+
+  "_timeout_comment": "单节点测速超时（毫秒）。太小会把慢节点误判成挂掉。",
+  "timeout_ms": 5000
+}

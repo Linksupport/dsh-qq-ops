@@ -1,0 +1,44 @@
+# 依赖
+node_modules/
+.npm-cache/
+
+# 本地配置（含真实路径 / 密钥 / QQ 号）
+config/paths.json
+config/clash.json
+config/privacy-rules.json
+
+# 运行时状态与日志
+*.log
+*.log.err
+state/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# 备份与临时文件
+*.bak
+*.bak-*
+*.zip
+tmp/
+temp/
+.cache/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 凭据类文件名（双重保险，正常不该出现在这里）
+.credentials*
+*.token
+*secret*
+!config/*.example.json

@@ -18,6 +18,7 @@
 | 开机自启弹黑框 | 每次登录跳出一个 cmd 窗口，关掉就全停了 | [无窗口启动](docs/01-no-window-launch.md) |
 | DSH 换端口后失联 | 智能体"一声不吭"，日志里全是连不上 | [端口自动发现](docs/02-dsh-random-port.md) |
 | 服务半夜挂掉 | 早上发现一整个上午不在线 | [服务守望](docs/03-watchdog.md) |
+| 桥接连错账号 | 机器人用别人的号说话 | [账号守卫](docs/03-watchdog.md#账号守卫防止桥接连到别的账号) |
 | 备份"成功"但缺文件 | 恢复时发现插件全没了 | [备份黑名单陷阱](docs/04-backup.md) |
 | 上游模型批量下架 | 一直报 `service info not found`，以为是封号 | [模型可用性探测](docs/05-model-probe.md) |
 | 代理节点"能用但不通" | 测速超时，实际是服务端出口故障 | [节点诊断](docs/06-proxy-diagnostics.md) |
@@ -28,7 +29,7 @@
 
 ```
 scripts/
-  watch-fish.py              服务守望：端口不对/进程没了就自动修
+  watch-fish.py              服务守望：端口漂移/进程掉线/账号连错 自动修复
   start-hidden.ps1           无窗口启动器（Start-Process / CREATE_NO_WINDOW 方案）
   daily-scheduler.py         每日定时任务的常驻调度
   backup-dsh.py              带黑名单的增量备份
@@ -52,7 +53,7 @@ config/
 ## 快速开始
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/Linksupport/dsh-qq-ops.git
 cd dsh-qq-ops
 
 # 1. 把本机路径填进去

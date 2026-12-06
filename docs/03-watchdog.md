@@ -44,10 +44,11 @@ DSH-QQ-Services-Stop     22:50   关闭全套
 ## 检查项
 
 ```python
-status['tts']      = ensure_tts()       # 9988  语音合成
-status['onebot']   = ensure_onebot()    # 3000/3001  OneBot HTTP + WS
-status['dsh-port'] = ensure_dsh_port()  # DSH 端口是否和配置一致
-status['bridge']   = ensure_bridge()    # 3100  主桥接
+status['tts']         = ensure_tts()         # 9988  语音合成
+status['onebot']      = ensure_onebot()      # 3000/3001  OneBot HTTP + WS
+status['bot-account'] = ensure_bot_account() # 核对实际登录账号（配了 expected_bot_qq 才启用）
+status['dsh-port']    = ensure_dsh_port()    # DSH 端口是否和配置一致
+status['bridge']      = ensure_bridge()      # 3100  主桥接
 ```
 
 **默认 120 秒一轮。** 为什么不是更短？
@@ -107,6 +108,59 @@ def ensure_x():
 
 **更好的做法**：把等待改成"下次再来看看好没好"，不要在单轮里死等。
 本脚本保留等待是因为实现简单、且实际很少真的走到那条路径。
+
+---
+
+## 账号守卫：防止桥接连到别的账号
+
+### 症状
+
+机器人「夺舍」了另一个 QQ 号 —— 本该用机器人小号说话，结果消息从另一个账号发出。
+
+日志里往往只有一行，很容易漏看：
+
+```
+07:05:06 🔄 SnowLuma WS 连接已更新：ws://127.0.0.1:3098
+07:05:06    自愈完成：账号 10001
+07:05:06 [bridge] bot QQ = 10001
+```
+
+### 为什么会自己改回去
+
+桥接连不上配置里的端点时会触发「自愈」，而自愈的候选列表包含：
+
+```
+1. config.json 里配置的 token
+2. SnowLuma 配置目录下**所有** onebot_*.json 的 token
+```
+
+探测时会**用第一个连通的账号端点覆盖配置，并写回 config.json**。
+
+所以在同机跑多个账号的场景下，只要目标账号的端口有一瞬间不通（SnowLuma 重启、QQ 掉线重登），端点就可能被永久改到另一个账号上。这不是手滑，是自愈逻辑在多账号场景下的副作用。
+
+### 两种解法
+
+**① 桥接侧（推荐，但不在本仓库）**
+
+```json
+{ "snowluma": { "followDiscoveredEndpoint": false } }
+```
+
+关掉后只自愈 token，绝不动 URL。这是根本解法。
+
+**② 守望侧（本仓库的做法）**
+
+在环境变量或 `config/paths.json` 中配置 `expected_bot_qq` 与 `onebot_config_dir`。守望每轮读 `config.json` 的 `httpUrl` + `accessToken`，调一次 `/get_login_info` 比对实际账号：
+
+```python
+uid, nick = _query_bot_account(url, token)
+if uid != EXPECTED_BOT_QQ:
+    # 从 onebot_<QQ号>.json 里读出正确端点，改回 config.json，
+    # 同时写入 followDiscoveredEndpoint = false，然后重启桥接
+    _repair_bot_account()
+```
+
+**为什么两个都要**：桥接侧开关负责「不再主动切错」，守望侧负责「一旦已被切错能自动发现并修回来」。
 
 ---
 

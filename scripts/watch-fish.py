@@ -20,6 +20,7 @@
   3000   OneBot HTTP         → 没监听就确认上游在跑，不在就起
   3001   OneBot WS           → 同上
   3100   桥接                → 没监听就起（并清掉 stale lock）
+  ——     机器人账号          → 连错账号就按 onebot_<QQ>.json 修正端点并重启桥接
   ——     DSH 端口            → 变了就改配置并重启桥接
 
 不该做的事
@@ -91,6 +92,10 @@ BRIDGE_DIR = _cfg('BRIDGE_DIR', 'bridge_dir', '')
 BRIDGE_ENTRY = _cfg('BRIDGE_ENTRY', 'bridge_entry', r'src\bridge.js')
 BRIDGE_LOCK = os.path.join(BRIDGE_DIR, 'state', 'bridge.lock') if BRIDGE_DIR else ''
 LOG = _cfg('WATCH_LOG', 'watch_log', os.path.join(BRIDGE_DIR or '.', 'state', 'watch-fish.log'))
+
+# 期望的机器人账号（不配则跳过检查）。填了就会核对实际登录账号，防止"连错账号说话"。
+EXPECTED_BOT_QQ = str(_cfg('EXPECTED_BOT_QQ', 'expected_bot_qq', '')).strip()
+ONEBOT_CONFIG_DIR = _cfg('ONEBOT_CONFIG_DIR', 'onebot_config_dir', '')
 
 PORT_TTS = int(_PORTS.get('tts') or 9988)
 PORT_ONEBOT_HTTP = int(_PORTS.get('onebot_http') or 3000)
@@ -356,16 +361,165 @@ def ensure_bridge():
     return 'started'
 
 
+def _pick_enabled_server(servers):
+    """从 httpServers / wsServers 列表中优先取未禁用的第一项。"""
+    if not isinstance(servers, list):
+        return {}
+    for item in servers:
+        if isinstance(item, dict) and item.get('enable', True) is not False:
+            return item
+    for item in servers:
+        if isinstance(item, dict):
+            return item
+    return {}
+
+
+def _read_snowluma_endpoint():
+    """从桥接 config.json 读出 SnowLuma 的 HTTP 端点与令牌。"""
+    if not BRIDGE_DIR:
+        return None, None
+    cfg_path = os.path.join(BRIDGE_DIR, 'config.json')
+    if not os.path.exists(cfg_path):
+        return None, None
+    try:
+        with open(cfg_path, encoding='utf-8-sig') as f:
+            cfg = json.load(f)
+        sl = cfg.get('snowluma') or {}
+        url = str(sl.get('httpUrl') or '').rstrip('/')
+        token = str(sl.get('accessToken') or '')
+        return (url or None), (token or None)
+    except Exception as e:
+        log(f'  读 snowluma 端点失败: {e}')
+        return None, None
+
+
+def _query_bot_account(url, token, timeout=6):
+    """问 OneBot「你是谁」，返回 (user_id, nickname) 或 (None, reason)。"""
+    import urllib.request
+    import urllib.error
+    if not url:
+        return None, None
+    req = urllib.request.Request(f'{url}/get_login_info')
+    if token:
+        req.add_header('Authorization', f'Bearer {token}')
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = json.loads(r.read().decode('utf-8', 'replace'))
+        data = body.get('data') or {}
+        uid = data.get('user_id')
+        return (str(uid) if uid is not None else None), data.get('nickname')
+    except urllib.error.HTTPError as he:
+        # 令牌不对 / OneBot 未就绪都会走到这里
+        if he.code == 401:
+            return None, '(令牌无效)'
+        return None, f'(HTTP {he.code})'
+    except Exception as e:
+        return None, f'({type(e).__name__})'
+
+
+def ensure_bot_account():
+    """确认桥接控制的是期望的机器人账号，不是别人的。
+
+    为什么需要这个
+    --------------
+    桥接的「自愈」逻辑在连不上配置里的端点时会遍历 `onebot_*.json`，
+    用**第一个探测成功**的账号端点覆盖配置，并写回 config.json。
+
+    在多账号同机运行的环境下，只要目标机器人账号的端口有一瞬间连不上，
+    端点就可能被永久改到另一个账号上，表现为「机器人用别人的号说话」。
+    这里每轮校验一次实际登录账号，不对就修正端点并重启桥接。
+    """
+    if not EXPECTED_BOT_QQ:
+        return 'skip'                      # 没配就不管，避免误伤
+    if not BRIDGE_DIR:
+        return 'no-dir'
+    url, token = _read_snowluma_endpoint()
+    if not url:
+        return 'no-endpoint'
+
+    uid, nick = _query_bot_account(url, token)
+    if uid is None:
+        # 端口不通或令牌无效 —— 这是「上游没起来」，交给 ensure_onebot() 处理，
+        # 不要在这里改配置，否则可能与自愈互相打架。
+        return 'unknown'
+    if uid == EXPECTED_BOT_QQ:
+        return 'ok'
+
+    log(f'  ⚠️ 桥接连的是账号 {uid}（{nick}），期望 {EXPECTED_BOT_QQ}，修正端点')
+    return _repair_bot_account()
+
+
+def _repair_bot_account():
+    """按 OneBot 配置目录里的 per-account 文件，把端点改回期望账号。"""
+    if not BRIDGE_DIR:
+        return 'no-dir'
+    cfg_path = os.path.join(BRIDGE_DIR, 'config.json')
+    if not ONEBOT_CONFIG_DIR:
+        log('    未配置 onebot_config_dir，无法定位正确端点')
+        return 'no-onebot-dir'
+    target = os.path.join(ONEBOT_CONFIG_DIR, f'onebot_{EXPECTED_BOT_QQ}.json')
+    if not os.path.exists(target):
+        log(f'    找不到 {target}，无法修正')
+        return 'no-onebot-file'
+
+    try:
+        with open(target, encoding='utf-8-sig') as f:
+            ob = json.load(f)
+        net = ob.get('networks') or {}
+        http_srv = _pick_enabled_server(net.get('httpServers'))
+        ws_srv = _pick_enabled_server(net.get('wsServers'))
+        http_port = int(http_srv.get('port') or PORT_ONEBOT_HTTP)
+        ws_port = int(ws_srv.get('port') or PORT_ONEBOT_WS)
+        http_token = str(
+            http_srv.get('accessToken') or http_srv.get('token')
+            or ws_srv.get('accessToken') or ws_srv.get('token') or ''
+        )
+    except Exception as e:
+        log(f'    解析 {target} 失败: {e}')
+        return 'parse-fail'
+
+    try:
+        with open(cfg_path, encoding='utf-8-sig') as f:
+            cfg = json.load(f)
+        sl = cfg.setdefault('snowluma', {})
+        old_ws = sl.get('wsUrl')
+        sl['wsUrl'] = f'ws://127.0.0.1:{ws_port}'
+        sl['httpUrl'] = f'http://127.0.0.1:{http_port}'
+        if http_token:
+            sl['accessToken'] = http_token
+        # 关掉自动跟随发现的端点，防止桥接重启瞬间再次自愈切回其它账号形成死循环
+        sl['followDiscoveredEndpoint'] = False
+        with open(cfg_path, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        log(f'    更新 {cfg_path} 失败: {e}')
+        return 'write-fail'
+
+    log(f'    端点 {old_ws} → {sl["wsUrl"]}（已设 followDiscoveredEndpoint=false），重启桥接')
+    kill_by_pattern(r'bridge\.js')
+    time.sleep(2)
+    if BRIDGE_LOCK:
+        try:
+            os.remove(BRIDGE_LOCK)
+        except Exception:
+            pass
+    start_hidden(NODE, [BRIDGE_ENTRY], BRIDGE_DIR)
+    time.sleep(20)
+    return 'repaired'
+
+
 # ── 主循环 ───────────────────────────────────────────────────────────────
 def check_once():
     status = {}
     status['tts'] = ensure_tts()
     status['onebot'] = ensure_onebot()
+    status['bot-account'] = ensure_bot_account()   # 放在 bridge 之前，先修端点再查存活
     status['dsh-port'] = ensure_dsh_port()
     status['bridge'] = ensure_bridge()
 
-    if all(v == 'ok' for v in status.values()):
-        log('✓ 全部正常 (tts/onebot/dsh-port/bridge)')
+    ok_values = ('ok', 'skip')        # skip = 未配置 expected_bot_qq，不算异常
+    if all(v in ok_values for v in status.values()):
+        log('✓ 全部正常 (tts/onebot/bot-account/dsh-port/bridge)')
     else:
         log(f'状态: {json.dumps(status, ensure_ascii=False)}')
     return status

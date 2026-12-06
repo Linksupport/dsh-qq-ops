@@ -1,5 +1,5 @@
 {
-  "_comment": "复制成 paths.json 后按自己的机器改。脚本优先级：环境变量 > config/paths.json > 默认值。",
+  "_comment": "复制成 paths.json 后按自己的机器改。脚本优先级：环境变量 > config/paths.json > 默认值。expected_bot_qq 填了就会校验桥接实际登录的账号，防止连错账号；onebot_config_dir 指向 OneBot 的 per-account 配置目录（形如 onebot_<QQ号>.json 所在目录）。",
 
   "node": "C:\\Program Files\\nodejs\\node.exe",
   "python": "python.exe",
@@ -17,6 +17,8 @@
   "tts_python": "%USERPROFILE%\\python\\python.exe",
 
   "watch_log": "",
+  "expected_bot_qq": "",
+  "onebot_config_dir": "",
 
   "ports": {
     "tts": 9988,
